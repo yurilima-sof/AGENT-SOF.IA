@@ -133,11 +133,18 @@ async def get_scene_by_ambiente(db: AsyncSession, home_id: str, ambiente: str, a
     
     # Prepara padrões flexíveis de ambiente
     amb_patterns = []
+    amb_exato = None  # quando preenchido, casa o ambiente por igualdade (salas numeradas)
     if ambiente:
         amb_clean = ambiente.lower().strip().replace(" ", "_")
-        if amb_clean in AMBIENTE_SYNONYMS:
+        # Sala de escola / ambiente numérico: casar EXATO, nunca substring.
+        # "8" com LIKE %8% casava "18" (e nome_cena "INF.S18-..."); "1" caía no
+        # ramo "primeiro" e virava %1%, pegando 11/15/18/21/31.
+        # Zeros à esquerda são tolerados porque lojas gravam "0070" para a sala 70.
+        if ambiente.strip().isdigit():
+            amb_exato = ambiente.strip().lstrip("0") or "0"
+        elif amb_clean in AMBIENTE_SYNONYMS:
             amb_patterns = AMBIENTE_SYNONYMS[amb_clean]
-        elif "primeiro" in amb_clean or "1" in amb_clean:
+        elif "primeiro" in amb_clean:
             amb_patterns = ["%1%", "%[1]%", "%primeiro%"]
         elif "terreo" in amb_clean or "térreo" in amb_clean or "shnv" in amb_clean:
             amb_patterns = ["%shnv%", "%terreo%", "%térreo%"]
@@ -151,6 +158,32 @@ async def get_scene_by_ambiente(db: AsyncSession, home_id: str, ambiente: str, a
     patterns_acao = [fr"\y{s}\y" for s in sinonimos_acao]
 
     # 1. Tenta buscar combinando ambiente (se fornecido) e ação
+    if amb_exato is not None:
+        # Igualdade numérica (^0*N$): "8" não casa "18", mas "70" ainda casa "0070".
+        # A ação aqui não considera `ambiente ~* patterns_acao`: numa sala numerada
+        # o ambiente é só o número e não deve casar ação por regex.
+        query = text("""
+            SELECT * FROM tuya_clientes_cenas
+            WHERE home_id = :home_id
+              AND TRIM(ambiente) ~ :amb_exato_re
+              AND (
+                LOWER(acao) = ANY(:sinonimos_acao) OR
+                nome_cena ~* ANY(:patterns_acao)
+              )
+            LIMIT 1
+        """)
+        result = await db.execute(query, {
+            "home_id": home_id,
+            "amb_exato_re": fr"^0*{amb_exato}$",
+            "sinonimos_acao": sinonimos_acao,
+            "patterns_acao": patterns_acao
+        })
+        row = result.fetchone()
+        if row:
+            return _to_dict(row)
+        # Sala numerada não encontrada: não faz fallback para outra sala.
+        return None
+
     if amb_patterns:
         query = text("""
             SELECT * FROM tuya_clientes_cenas
