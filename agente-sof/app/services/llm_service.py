@@ -459,21 +459,25 @@ class LLMService:
         llm_escopo_str = llm_escopo.lower() if llm_escopo else "indefinido"
 
         if result_llm.get("intencao") == "pausar_automacao":
-            if parser_escopo_str == "indefinido" or llm_escopo_str == "indefinido":
-                result_llm["escopo_temporal"] = "indefinido"
-                result_llm["data_evento"] = None
-                result_llm["hora_fim"] = None
-            elif parser_escopo_str != llm_escopo_str:
-                result_llm["escopo_temporal"] = "indefinido"
-                result_llm["data_evento"] = None
-                result_llm["hora_fim"] = None
-            else:
-                result_llm["escopo_temporal"] = parser_escopo_str
-                # parser data overwrites LLM data to ensure determinism if parser extracted it
+            # 1) Data futura em qualquer fonte vence: agenda, NÃO dispara hoje (segurança).
+            if parser_escopo_str == "futuro" or llm_escopo_str == "futuro":
+                result_llm["escopo_temporal"] = "futuro"
                 if janela and janela.data:
                     result_llm["data_evento"] = janela.data.isoformat()
                 if janela and janela.hora_fim:
                     result_llm["hora_fim"] = janela.hora_fim.strftime("%H:%M")
+            # 2) Há horário confiável (parser determinístico) e nenhuma data futura:
+            #    é uma extensão de HOJE. O parser determinístico tem a palavra final,
+            #    mesmo que o Gemini tenha devolvido 'indefinido' (ex.: "deixa até 22h").
+            elif janela and janela.hora_fim:
+                result_llm["escopo_temporal"] = "hoje"
+                result_llm["data_evento"] = None
+                result_llm["hora_fim"] = janela.hora_fim.strftime("%H:%M")
+            # 3) Sem horário em lugar nenhum: pedir esclarecimento (salvaguarda C2 intacta).
+            else:
+                result_llm["escopo_temporal"] = "indefinido"
+                result_llm["data_evento"] = None
+                result_llm["hora_fim"] = None
         else:
             # Intenções de ação imediata (resfriar/aquecer/ligar/desligar): o escopo
             # passa a existir no resultado para que o guard do main.py possa suprimir

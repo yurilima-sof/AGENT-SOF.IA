@@ -93,6 +93,14 @@ def extrair_janela_evento(mensagem: str, agora: Optional[datetime] = None) -> Op
         escopo = EscopoTemporal.HOJE
         data_alvo = agora.date()
     else:
-        return JanelaEvento(escopo=EscopoTemporal.INDEFINIDO)
-        
+        # Horário presente, sem data e sem "hoje": uma extensão de horário sempre se
+        # refere a HOJE. Só assume HOJE se o horário ainda está por vir (evita agendar
+        # um resume no passado); caso contrário mantém indefinido para pedir esclarecimento.
+        candidato = datetime.combine(agora.date(), hora_obj, tzinfo=agora.tzinfo)
+        if candidato >= agora:
+            escopo = EscopoTemporal.HOJE
+            data_alvo = agora.date()
+        else:
+            return JanelaEvento(escopo=EscopoTemporal.INDEFINIDO)
+
     return JanelaEvento(escopo=escopo, data=data_alvo, hora_fim=hora_obj)
